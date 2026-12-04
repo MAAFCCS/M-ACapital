@@ -36,7 +36,7 @@ body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Instrument Sa
 section{padding:24px 20px;border-bottom:1px solid var(--line)}
 h2{font:800 28px/1.05 "Sofia Sans Condensed",sans-serif;margin:0 0 4px}
 .sub{color:var(--mute);font-size:14px;margin:0 0 14px}
-.fig{position:relative;height:230px}.fig>svg{position:absolute;inset:0;width:100%;height:100%}
+.fig{position:relative;height:260px}.ctip{position:absolute;max-width:210px;background:var(--ink);color:var(--bg);font-size:12px;line-height:1.35;padding:7px 9px;border-radius:10px;pointer-events:none;z-index:2}.fig>svg{position:absolute;inset:0;width:100%;height:100%}
 .legend{display:flex;gap:16px;flex-wrap:wrap;font-size:13px;color:var(--mute);margin-top:8px}
 .legend i{display:inline-block;width:14px;height:4px;border-radius:2px;margin-right:6px;vertical-align:middle}
 .hold{display:grid;grid-template-columns:44px minmax(0,1fr) auto;gap:4px 12px;align-items:center;padding:14px 0;border-top:1px solid var(--line)}
@@ -101,8 +101,8 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid 
   <section>
     <h2>Cómo ha crecido</h2>
     <p class="sub">Lo que has ido aportando y lo que vale ahora, en euros.</p>
-    <div class="fig"><svg id="chart" role="img" aria-label="Gráfico de aportado frente a valor"></svg></div>
-    <div class="legend"><span><i style="background:var(--mute)"></i>Aportado</span><span><i style="background:var(--v)"></i>Valor de la cartera</span></div>
+    <div class="fig"><svg id="chart" role="img" aria-label="Gráfico de aportado frente a valor"></svg><div class="ctip" id="ctip" hidden></div></div>
+    <div class="legend"><span><i style="background:var(--mute)"></i>Aportado</span><span><i style="background:var(--v)"></i>Valor de la cartera</span><span><i style="background:var(--up);opacity:.5"></i>Lo que has ganado</span><span>Toca un punto para ver cada compra</span></div>
   </section>
 
   <section>
@@ -207,30 +207,54 @@ const svg=$('chart');
 function draw(){
   const W=svg.clientWidth,H=svg.clientHeight;if(!W)return;
   const R=compute();
-  const ps=[...S.compras].sort((a,b)=>String(a.fecha).localeCompare(String(b.fecha)));
+  const ps=[...S.compras].filter(c=>c.fecha).sort((a,b)=>String(a.fecha).localeCompare(String(b.fecha)));
   if(!ps.length){svg.innerHTML='';return}
-  const t0=new Date(ps[0].fecha+'T12:00:00').getTime(),t1=new Date(today()+'T12:00:00').getTime();
-  const steps=[];let acc=0;for(const c of ps){acc+=Number(c.importe_eur)||0;steps.push([new Date(c.fecha+'T12:00:00').getTime(),acc])}
-  const hist=[...S.hist].filter(h=>h.fecha).sort((a,b)=>a.fecha.localeCompare(b.fecha)).map(h=>[new Date(h.fecha+'T12:00:00').getTime(),Number(h.valor_eur)]);
-  const lastT=hist.length?hist[hist.length-1][0]:0;
-  if(!hist.length||lastT<t1-86400000*1.5)hist.push([t1,R.tot]);
-  const maxY=Math.max(acc,...hist.map(h=>h[1]))*1.12||1;
-  const pl=W<520?8:44,pr=W<520?8:16,pt=14,pb=26;
+  const T=s=>new Date(s+'T12:00:00').getTime();
+  const t0=T(ps[0].fecha),t1=T(today());
+  // aportado acumulado, agrupando compras del mismo día
+  const steps=[];let acc=0;
+  for(const c of ps){acc+=Number(c.importe_eur)||0;const t=T(c.fecha);const last=steps[steps.length-1];
+    if(last&&last.t===t){last.v=acc;last.items.push(c)}else steps.push({t,v:acc,items:[c]})}
+  // valor: puntos guardados cada día + el valor de hoy calculado ahora
+  const hist=[...S.hist].filter(h=>h.fecha&&h.fecha<today()).sort((a,b)=>a.fecha.localeCompare(b.fecha)).map(h=>({t:T(h.fecha),v:Number(h.valor_eur)})).filter(h=>isFinite(h.v));
+  hist.push({t:t1,v:R.tot});
+  const top=Math.max(acc,...hist.map(h=>h.v));
+  const stepY=[50,100,250,500,1000,2500,5000,10000].find(s=>top/s<=5)||Math.ceil(top/5);
+  const maxY=Math.ceil(top*1.08/stepY)*stepY||1;
+  const pl=44,pr=W<520?70:96,pt=16,pb=26;
   const x=t=>pl+(t-t0)/(t1-t0||1)*(W-pl-pr),y=v=>pt+(1-v/maxY)*(H-pt-pb);
-  let d=`M${x(t0)},${y(0)}`;for(const [t,v] of steps){d+=` H${x(t).toFixed(1)} V${y(v).toFixed(1)}`}d+=` H${x(t1)}`;
+  const e0=v=>Math.round(v).toLocaleString('es-ES')+' €';
+  let grid='';for(let v=0;v<=maxY;v+=stepY){grid+=`<line x1="${pl}" x2="${W-pr}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)"/><text x="${pl-6}" y="${y(v)+4}" text-anchor="end" font-size="11" fill="var(--mute)">${v>=1000?(v/1000).toLocaleString('es-ES')+' k':v}</text>`}
+  const y0=new Date(t0).getFullYear(),y1=new Date(t1).getFullYear(),every=W<520&&y1-y0>3?2:1;
+  let ticks='';for(let yr=y0+1;yr<=y1;yr++){if((yr-y0)%every)continue;const tx=x(new Date(yr+'-01-01T00:00:00').getTime());ticks+=`<text x="${tx}" y="${H-8}" text-anchor="middle" font-size="12" fill="var(--mute)">${yr}</text><line x1="${tx}" x2="${tx}" y1="${H-pb}" y2="${H-pb+4}" stroke="var(--mute)"/>`}
+  let d=`M${x(t0)},${y(0)}`;for(const s of steps)d+=` H${x(s.t).toFixed(1)} V${y(s.v).toFixed(1)}`;d+=` H${x(t1)}`;
   const area=d+` V${y(0)} Z`;
-  let vline='';if(hist.length>1){vline=`<path d="M${hist.map(h=>x(h[0]).toFixed(1)+','+y(h[1]).toFixed(1)).join(' L')}" fill="none" stroke="var(--v)" stroke-width="3" stroke-linejoin="round"/>`}
-  const last=hist[hist.length-1];
-  const firstYear=new Date(t0).getFullYear(),lastYear=new Date(t1).getFullYear();
-  let ticks='';for(let yr=firstYear+1;yr<=lastYear;yr++){const tx=x(new Date(yr+'-01-01T00:00:00').getTime());if(W<520&&(yr-firstYear)%2)continue;ticks+=`<line x1="${tx}" x2="${tx}" y1="${pt}" y2="${H-pb}" stroke="var(--line)"/><text x="${tx}" y="${H-8}" text-anchor="middle" font-size="12" fill="var(--mute)">${yr}</text>`}
-  let ylab='';if(W>=520){for(const v of [0,maxY/2/1.12,maxY/1.12]){ylab+=`<text x="${pl-6}" y="${y(v)+4}" text-anchor="end" font-size="12" fill="var(--mute)">${Math.round(v)}</text>`}}
-  const lx=x(last[0]),ly=y(last[1]);
-  const label=eur(last[1],0);
-  svg.innerHTML=`${ticks}${ylab}<path d="${area}" fill="var(--mute)" opacity=".12"/><path d="${d}" fill="none" stroke="var(--mute)" stroke-width="2"/>
-  ${vline}<line x1="${x(steps[steps.length-1][0])}" x2="${lx}" y1="${y(acc)}" y2="${ly}" stroke="var(--v)" stroke-width="3" stroke-dasharray="${hist.length>1?'0':'5 5'}" opacity="${hist.length>1?0:1}"/>
-  <circle cx="${lx}" cy="${ly}" r="7" fill="var(--v)" stroke="var(--bg)" stroke-width="3"/>
-  <text x="${lx-12}" y="${Math.max(ly-12,16)}" text-anchor="end" font-size="14" font-weight="700" fill="var(--ink)">Hoy ${esc(label)}</text>`;
+  // línea de valor (con un solo punto se une desde el aportado del día anterior al primero)
+  const ls=steps[steps.length-1];const later=hist.filter(h=>h.t>ls.t);const vpts=[{t:ls.t,v:ls.v},...later];
+  const P=h=>x(h.t).toFixed(1)+','+y(h.v).toFixed(1);
+  const vline=`<path d="M${P(vpts[0])} L${P(later[0])}" fill="none" stroke="var(--v)" stroke-width="3" stroke-linecap="round" stroke-dasharray="6 6"/>`+(later.length>1?`<path d="M${later.map(P).join(' L')}" fill="none" stroke="var(--v)" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>`:'');
+  const gain=R.tot-acc,lx=x(t1),ya=y(acc),yv=y(R.tot);
+  const gcol=gain>=0?'var(--up)':'var(--down)';
+  const band=`<path d="M${vpts.map(h=>x(h.t).toFixed(1)+','+y(h.v).toFixed(1)).join(' L')} L${lx},${ya} L${x(vpts[0].t)},${ya} Z" fill="${gcol}" opacity=".18"/>`;
+  const dots=steps.map((s,i)=>`<circle class="pt" data-i="${i}" cx="${x(s.t)}" cy="${y(s.v)}" r="${W<520?4:5}" fill="var(--bg)" stroke="var(--mute)" stroke-width="2"/><circle class="hit" data-i="${i}" cx="${x(s.t)}" cy="${y(s.v)}" r="14" fill="transparent" style="cursor:pointer"/>`).join('');
+  const labelY=(a,b)=>Math.abs(a-b)<34?[Math.min(a,b)-8,Math.max(a,b)+16]:[a+4,b+4];
+  const [lyV,lyA]=yv<=ya?labelY(yv,ya):labelY(ya,yv).reverse();
+  const lbl=`<text x="${lx+12}" y="${lyV}" font-size="14" font-weight="700" fill="var(--v)">${e0(R.tot)}</text>
+  <text x="${lx+12}" y="${lyV+14}" font-size="11" fill="var(--mute)">vale hoy</text>
+  <text x="${lx+12}" y="${lyA+12}" font-size="12" font-weight="600" fill="var(--mute)">${e0(acc)}</text>
+  <text x="${lx+12}" y="${lyA+25}" font-size="11" fill="var(--mute)">aportado</text>`;
+  svg.innerHTML=`${grid}${ticks}<path d="${area}" fill="var(--mute)" opacity=".10"/><path d="${d}" fill="none" stroke="var(--mute)" stroke-width="2"/>${band}${vline}${dots}
+  <circle cx="${lx}" cy="${yv}" r="7" fill="var(--v)" stroke="var(--bg)" stroke-width="3"/><circle cx="${lx}" cy="${ya}" r="4" fill="var(--mute)"/>${lbl}`;
+  // detalle al tocar o pasar por encima de una compra
+  const tip=document.getElementById('ctip');if(!tip)return;
+  const show=i=>{const s=steps[i];const names=[...new Set(s.items.map(c=>c.nombre||c.ticker))].join(', ');
+    const put=s.items.reduce((a,c)=>a+(Number(c.importe_eur)||0),0);
+    tip.innerHTML=`<b>${fmtD(new Date(s.t).toISOString().slice(0,10))}</b> · ${esc(names)}<br>Pusiste ${eur(put)} · total ${e0(s.v)}`;
+    const px=x(s.t),box=svg.getBoundingClientRect();tip.hidden=false;const tw=tip.offsetWidth,th=tip.offsetHeight,py=y(s.v);tip.style.left=Math.min(Math.max(px-tw/2,0),box.width-tw)+'px';tip.style.top=(py-th-12<0?py+14:py-th-12)+'px'};
+  svg.querySelectorAll('.hit').forEach(c=>{c.addEventListener('mouseenter',()=>show(+c.dataset.i));c.addEventListener('click',e=>{e.stopPropagation();show(+c.dataset.i)})});
+  svg.addEventListener('mouseleave',()=>{tip.hidden=true});
 }
+document.addEventListener('click',()=>{const t=document.getElementById('ctip');if(t)t.hidden=true});
 const ro=new ResizeObserver(draw);ro.observe(svg);
 
 // data
